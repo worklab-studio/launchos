@@ -165,15 +165,27 @@ async function resolveRedirectUrl(redirectUrl: string): Promise<string> {
       return cleaned;
     }
 
-    // Try to follow the redirect
-    const response = await fetch(redirectUrl, {
-      method: 'HEAD',
-      redirect: 'manual',
-    });
+    // Try to follow the redirect with a timeout
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000); // 3 second timeout
 
-    const location = response.headers.get('location');
-    if (location) {
-      return cleanUrl(location);
+    try {
+      const response = await fetch(redirectUrl, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      const location = response.headers.get('location');
+      if (location) {
+        return cleanUrl(location);
+      }
+    } catch (fetchError) {
+      clearTimeout(timeoutId);
+      // If timeout or error, just return cleaned URL
+      console.warn(`Timeout/error resolving ${redirectUrl}, using cleaned URL`);
     }
 
     return cleaned;
@@ -232,29 +244,48 @@ serve(async (req) => {
       const posts = await fetchPostsForDay(accessToken, currentDate, limit);
       console.log(`Fetched ${posts.length} posts for ${currentDate.toISOString().split('T')[0]}`);
 
-      for (const post of posts) {
-        const finalUrl = await getFinalUrl(post);
+      // Process posts in parallel batches to avoid timeout
+      const batchSize = 10;
+      for (let j = 0; j < posts.length; j += batchSize) {
+        const batch = posts.slice(j, Math.min(j + batchSize, posts.length));
+        const resolvedBatch = await Promise.all(
+          batch.map(async (post) => {
+            try {
+              const finalUrl = await getFinalUrl(post);
 
-        if (!finalUrl) {
-          console.warn(`Skipping post "${post.name}" - no valid URL`);
-          continue;
-        }
+              if (!finalUrl) {
+                console.warn(`Skipping post "${post.name}" - no valid URL`);
+                return null;
+              }
 
-        // De-duplicate by URL (case-insensitive)
-        const normalizedUrl = finalUrl.toLowerCase();
-        if (seenUrls.has(normalizedUrl)) {
-          console.log(`Skipping duplicate URL: ${finalUrl}`);
-          continue;
-        }
+              // De-duplicate by URL (case-insensitive)
+              const normalizedUrl = finalUrl.toLowerCase();
+              if (seenUrls.has(normalizedUrl)) {
+                console.log(`Skipping duplicate URL: ${finalUrl}`);
+                return null;
+              }
 
-        seenUrls.add(normalizedUrl);
+              seenUrls.add(normalizedUrl);
 
-        allPosts.push({
-          name: post.name.trim(),
-          description: post.tagline.trim(),
-          url: finalUrl,
+              return {
+                name: post.name.trim(),
+                description: post.tagline.trim(),
+                url: finalUrl,
+              };
+            } catch (error) {
+              console.error(`Error processing post "${post.name}":`, error);
+              return null;
+            }
+          })
+        );
+
+        // Add non-null results
+        resolvedBatch.forEach(result => {
+          if (result) allPosts.push(result);
         });
       }
+
+      console.log(`Processed batch, total posts now: ${allPosts.length}`);
     }
 
     console.log(`Total posts collected: ${allPosts.length}`);
