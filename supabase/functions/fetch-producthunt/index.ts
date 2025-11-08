@@ -165,54 +165,68 @@ async function resolveRedirectUrl(redirectUrl: string): Promise<string | null> {
       return cleaned;
     }
 
-    // For Product Hunt URLs, try to follow the redirect with a longer timeout
+    // For Product Hunt URLs, try a quick redirect check (2 seconds max)
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
+    const timeoutId = setTimeout(() => controller.abort(), 2000);
 
     try {
-      // Use GET instead of HEAD as some servers don't respond to HEAD
       const response = await fetch(redirectUrl, {
         method: 'GET',
-        redirect: 'follow', // Follow redirects automatically
+        redirect: 'follow',
         signal: controller.signal,
       });
 
       clearTimeout(timeoutId);
 
-      // Get the final URL after all redirects
       const finalUrl = response.url;
       
-      // If we still ended up on Product Hunt, return null
-      if (finalUrl.includes('producthunt.com')) {
-        console.warn(`Redirect still pointed to PH: ${finalUrl}`);
-        return null;
+      // Only return if we got a non-PH URL
+      if (!finalUrl.includes('producthunt.com')) {
+        return cleanUrl(finalUrl);
       }
-
-      return cleanUrl(finalUrl);
-    } catch (fetchError) {
+    } catch {
       clearTimeout(timeoutId);
-      console.warn(`Failed to resolve redirect for ${redirectUrl}`);
-      return null;
     }
-  } catch (error) {
-    console.error(`Error resolving redirect for ${redirectUrl}:`, error);
+
+    return null;
+  } catch {
     return null;
   }
 }
 
 async function getFinalUrl(post: Post): Promise<string | null> {
-  // Prefer website if it exists and is external
-  if (post.website && !post.website.includes('producthunt.com')) {
-    const cleaned = cleanUrl(post.website);
-    // Verify it's a valid URL
-    if (cleaned && cleaned.startsWith('http')) {
-      return cleaned;
+  // Strategy 1: Use the website field if it exists and looks valid
+  if (post.website) {
+    const website = post.website.trim();
+    // Check if it's a real external URL
+    if (website && 
+        !website.includes('producthunt.com') && 
+        (website.startsWith('http://') || website.startsWith('https://'))) {
+      return cleanUrl(website);
     }
   }
 
-  // Try to resolve redirect_url
+  // Strategy 2: If redirect_url exists, try to follow it
   if (post.redirect_url) {
-    return await resolveRedirectUrl(post.redirect_url);
+    const resolved = await resolveRedirectUrl(post.redirect_url);
+    if (resolved) {
+      return resolved;
+    }
+  }
+
+  // Strategy 3: If website exists but doesn't have protocol, try adding https
+  if (post.website) {
+    const website = post.website.trim();
+    if (website && !website.includes('producthunt.com')) {
+      try {
+        // Try to construct a valid URL
+        const testUrl = website.startsWith('http') ? website : `https://${website}`;
+        new URL(testUrl); // Validate it's a valid URL
+        return cleanUrl(testUrl);
+      } catch {
+        // Invalid URL, skip
+      }
+    }
   }
 
   return null;
