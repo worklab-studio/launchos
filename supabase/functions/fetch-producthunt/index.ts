@@ -1,4 +1,4 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -77,7 +77,7 @@ async function fetchPostsForDay(token: string, date: Date, limit: number): Promi
   let cursor: string | null = null;
 
   while (hasNextPage && allPosts.length < limit) {
-    const variables = {
+    const variables: { after: string | null; postedAfter: string; postedBefore: string } = {
       after: cursor,
       postedAfter: startOfDay.toISOString(),
       postedBefore: endOfDay.toISOString(),
@@ -85,7 +85,7 @@ async function fetchPostsForDay(token: string, date: Date, limit: number): Promi
 
     console.log(`Fetching posts for ${date.toISOString().split('T')[0]}, cursor: ${cursor}`);
 
-    const response = await fetch(GRAPHQL_URL, {
+    const response: Response = await fetch(GRAPHQL_URL, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${token}`,
@@ -98,15 +98,15 @@ async function fetchPostsForDay(token: string, date: Date, limit: number): Promi
       throw new Error(`GraphQL request failed: ${response.status} ${response.statusText}`);
     }
 
-    const result = await response.json();
+    const result: any = await response.json();
 
     if (result.errors) {
       console.error("GraphQL errors:", result.errors);
       throw new Error(`GraphQL errors: ${JSON.stringify(result.errors)}`);
     }
 
-    const posts = result.data.posts;
-    const edges = posts.edges || [];
+    const posts: any = result.data.posts;
+    const edges: any[] = posts.edges || [];
 
     for (const edge of edges) {
       if (allPosts.length >= limit) break;
@@ -197,7 +197,7 @@ async function getFinalUrl(post: Post): Promise<string | null> {
   return null;
 }
 
-Deno.serve(async (req) => {
+serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -265,8 +265,9 @@ Deno.serve(async (req) => {
     );
   } catch (error) {
     console.error('Error:', error);
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: errorMessage }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
