@@ -112,6 +112,10 @@ async function fetchPostsForDay(token: string, date: Date, limit: number): Promi
       if (allPosts.length >= limit) break;
       
       const node = edge.node;
+      
+      // Debug logging to understand the data
+      console.log(`Post: "${node.name}" | website: ${node.website || 'NULL'} | url: ${node.url || 'NULL'}`);
+      
       allPosts.push({
         name: node.name,
         tagline: node.tagline,
@@ -155,81 +159,32 @@ function cleanUrl(url: string): string {
   }
 }
 
-async function resolveRedirectUrl(redirectUrl: string): Promise<string | null> {
+function getFinalUrl(post: Post): string | null {
+  // Only use the website field - that's the actual external URL
+  if (!post.website) {
+    return null;
+  }
+
+  let website = post.website.trim();
+  
+  // Skip Product Hunt URLs
+  if (website.includes('producthunt.com')) {
+    return null;
+  }
+
+  // Handle URLs without protocol
+  if (!website.startsWith('http://') && !website.startsWith('https://')) {
+    website = `https://${website}`;
+  }
+
+  // Validate it's a proper URL
   try {
-    // Clean the URL first
-    const cleaned = cleanUrl(redirectUrl);
-    
-    // If it's already not a producthunt.com link, return it
-    if (!cleaned.includes('producthunt.com')) {
-      return cleaned;
-    }
-
-    // For Product Hunt URLs, try a quick redirect check (2 seconds max)
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2000);
-
-    try {
-      const response = await fetch(redirectUrl, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      const finalUrl = response.url;
-      
-      // Only return if we got a non-PH URL
-      if (!finalUrl.includes('producthunt.com')) {
-        return cleanUrl(finalUrl);
-      }
-    } catch {
-      clearTimeout(timeoutId);
-    }
-
-    return null;
+    new URL(website);
+    return cleanUrl(website);
   } catch {
+    console.warn(`Invalid URL format for "${post.name}": ${website}`);
     return null;
   }
-}
-
-async function getFinalUrl(post: Post): Promise<string | null> {
-  // Strategy 1: Use the website field if it exists and looks valid
-  if (post.website) {
-    const website = post.website.trim();
-    // Check if it's a real external URL
-    if (website && 
-        !website.includes('producthunt.com') && 
-        (website.startsWith('http://') || website.startsWith('https://'))) {
-      return cleanUrl(website);
-    }
-  }
-
-  // Strategy 2: If redirect_url exists, try to follow it
-  if (post.redirect_url) {
-    const resolved = await resolveRedirectUrl(post.redirect_url);
-    if (resolved) {
-      return resolved;
-    }
-  }
-
-  // Strategy 3: If website exists but doesn't have protocol, try adding https
-  if (post.website) {
-    const website = post.website.trim();
-    if (website && !website.includes('producthunt.com')) {
-      try {
-        // Try to construct a valid URL
-        const testUrl = website.startsWith('http') ? website : `https://${website}`;
-        new URL(testUrl); // Validate it's a valid URL
-        return cleanUrl(testUrl);
-      } catch {
-        // Invalid URL, skip
-      }
-    }
-  }
-
-  return null;
 }
 
 serve(async (req) => {
@@ -265,19 +220,19 @@ serve(async (req) => {
       console.log(`Processing date: ${currentDate.toISOString().split('T')[0]}`);
 
       const posts = await fetchPostsForDay(accessToken, currentDate, limit);
-      console.log(`Fetched ${posts.length} posts for ${currentDate.toISOString().split('T')[0]}`);
+      const postsWithWebsite = posts.filter(p => p.website && !p.website.includes('producthunt.com')).length;
+      console.log(`Fetched ${posts.length} posts for ${currentDate.toISOString().split('T')[0]} (${postsWithWebsite} with external websites)`);
 
       // Process posts in parallel batches to avoid timeout
       const batchSize = 10;
       for (let j = 0; j < posts.length; j += batchSize) {
         const batch = posts.slice(j, Math.min(j + batchSize, posts.length));
-        const resolvedBatch = await Promise.all(
-          batch.map(async (post) => {
+        const resolvedBatch = batch.map((post) => {
             try {
-              const finalUrl = await getFinalUrl(post);
+              const finalUrl = getFinalUrl(post);
 
               if (!finalUrl) {
-                console.warn(`Skipping post "${post.name}" - no valid URL`);
+                console.warn(`Skipping post "${post.name}" - no external website`);
                 return null;
               }
 
@@ -299,8 +254,7 @@ serve(async (req) => {
               console.error(`Error processing post "${post.name}":`, error);
               return null;
             }
-          })
-        );
+        });
 
         // Add non-null results
         resolvedBatch.forEach(result => {
