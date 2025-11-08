@@ -19,6 +19,32 @@ interface Post {
 }
 
 const GRAPHQL_URL = "https://api.producthunt.com/v2/api/graphql";
+const OAUTH_URL = "https://api.producthunt.com/v2/oauth/token";
+
+async function getAccessToken(apiKey: string, apiSecret: string): Promise<string> {
+  console.log('Fetching OAuth access token...');
+  
+  const response = await fetch(OAUTH_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      client_id: apiKey,
+      client_secret: apiSecret,
+      grant_type: "client_credentials",
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`OAuth token request failed: ${response.status} ${response.statusText} - ${errorText}`);
+  }
+
+  const data = await response.json();
+  console.log('Successfully obtained access token');
+  return data.access_token;
+}
 
 async function fetchPostsForDay(token: string, date: Date, limit: number): Promise<Post[]> {
   const startOfDay = new Date(date);
@@ -177,10 +203,15 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const token = Deno.env.get('PRODUCTHUNT_TOKEN');
-    if (!token) {
-      throw new Error('PRODUCTHUNT_TOKEN not configured');
+    const apiKey = Deno.env.get('PRODUCTHUNT_API_KEY');
+    const apiSecret = Deno.env.get('PRODUCTHUNT_API_SECRET');
+    
+    if (!apiKey || !apiSecret) {
+      throw new Error('PRODUCTHUNT_API_KEY and PRODUCTHUNT_API_SECRET must be configured');
     }
+
+    // Get OAuth access token
+    const accessToken = await getAccessToken(apiKey, apiSecret);
 
     const params: FetchParams = await req.json();
     const { date, days, limit } = params;
@@ -198,7 +229,7 @@ Deno.serve(async (req) => {
 
       console.log(`Processing date: ${currentDate.toISOString().split('T')[0]}`);
 
-      const posts = await fetchPostsForDay(token, currentDate, limit);
+      const posts = await fetchPostsForDay(accessToken, currentDate, limit);
       console.log(`Fetched ${posts.length} posts for ${currentDate.toISOString().split('T')[0]}`);
 
       for (const post of posts) {
