@@ -1,1 +1,4 @@
 project_id = "tbswptiooyxqwloqfuyl"
+
+[functions.fetch-producthunt]
+verify_jwt = false

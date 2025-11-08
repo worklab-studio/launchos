@@ -1,0 +1,242 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+interface FetchParams {
+  date: string;
+  days: number;
+  limit: number;
+}
+
+interface Post {
+  name: string;
+  tagline: string;
+  website: string | null;
+  redirect_url: string | null;
+}
+
+const GRAPHQL_URL = "https://api.producthunt.com/v2/api/graphql";
+
+async function fetchPostsForDay(token: string, date: Date, limit: number): Promise<Post[]> {
+  const startOfDay = new Date(date);
+  startOfDay.setHours(0, 0, 0, 0);
+  
+  const endOfDay = new Date(date);
+  endOfDay.setHours(23, 59, 59, 999);
+
+  const query = `
+    query PostsByDay($after: String, $postedAfter: DateTime!, $postedBefore: DateTime!) {
+      posts(after: $after, postedAfter: $postedAfter, postedBefore: $postedBefore, order: NEWEST) {
+        pageInfo {
+          endCursor
+          hasNextPage
+        }
+        edges {
+          node {
+            name
+            tagline
+            website
+            url
+          }
+        }
+      }
+    }
+  `;
+
+  let allPosts: Post[] = [];
+  let hasNextPage = true;
+  let cursor: string | null = null;
+
+  while (hasNextPage && allPosts.length < limit) {
+    const variables = {
+      after: cursor,
+      postedAfter: startOfDay.toISOString(),
+      postedBefore: endOfDay.toISOString(),
+    };
+
+    console.log(`Fetching posts for ${date.toISOString().split('T')[0]}, cursor: ${cursor}`);
+
+    const response = await fetch(GRAPHQL_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`GraphQL request failed: ${response.status} ${response.statusText}`);
+    }
+
+    const result = await response.json();
+
+    if (result.errors) {
+      console.error("GraphQL errors:", result.errors);
+      throw new Error(`GraphQL errors: ${JSON.stringify(result.errors)}`);
+    }
+
+    const posts = result.data.posts;
+    const edges = posts.edges || [];
+
+    for (const edge of edges) {
+      if (allPosts.length >= limit) break;
+      
+      const node = edge.node;
+      allPosts.push({
+        name: node.name,
+        tagline: node.tagline,
+        website: node.website,
+        redirect_url: node.url,
+      });
+    }
+
+    hasNextPage = posts.pageInfo.hasNextPage;
+    cursor = posts.pageInfo.endCursor;
+
+    if (!hasNextPage) break;
+  }
+
+  return allPosts;
+}
+
+function cleanUrl(url: string): string {
+  try {
+    const urlObj = new URL(url);
+    
+    // Remove PH tracking params
+    urlObj.searchParams.delete('ref');
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'].forEach(param => {
+      urlObj.searchParams.delete(param);
+    });
+
+    // Rebuild URL
+    let cleaned = `${urlObj.protocol}//${urlObj.hostname}${urlObj.pathname}`;
+    const searchParams = urlObj.searchParams.toString();
+    if (searchParams) {
+      cleaned += `?${searchParams}`;
+    }
+
+    // Remove trailing slash
+    cleaned = cleaned.replace(/\/$/, '');
+
+    return cleaned;
+  } catch {
+    return url;
+  }
+}
+
+async function resolveRedirectUrl(redirectUrl: string): Promise<string> {
+  try {
+    // First clean the URL
+    const cleaned = cleanUrl(redirectUrl);
+    
+    // If it's already not a producthunt.com link, return it
+    if (!cleaned.includes('producthunt.com')) {
+      return cleaned;
+    }
+
+    // Try to follow the redirect
+    const response = await fetch(redirectUrl, {
+      method: 'HEAD',
+      redirect: 'manual',
+    });
+
+    const location = response.headers.get('location');
+    if (location) {
+      return cleanUrl(location);
+    }
+
+    return cleaned;
+  } catch (error) {
+    console.error(`Error resolving redirect for ${redirectUrl}:`, error);
+    return redirectUrl;
+  }
+}
+
+async function getFinalUrl(post: Post): Promise<string | null> {
+  // Prefer website if it exists and is external
+  if (post.website && !post.website.includes('producthunt.com')) {
+    return cleanUrl(post.website);
+  }
+
+  // Try to resolve redirect_url
+  if (post.redirect_url) {
+    return await resolveRedirectUrl(post.redirect_url);
+  }
+
+  return null;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const token = Deno.env.get('PRODUCTHUNT_TOKEN');
+    if (!token) {
+      throw new Error('PRODUCTHUNT_TOKEN not configured');
+    }
+
+    const params: FetchParams = await req.json();
+    const { date, days, limit } = params;
+
+    console.log(`Fetching posts: date=${date}, days=${days}, limit=${limit}`);
+
+    const startDate = new Date(date);
+    const allPosts: Array<{ name: string; description: string; url: string }> = [];
+    const seenUrls = new Set<string>();
+
+    // Fetch posts for each day
+    for (let i = 0; i < days; i++) {
+      const currentDate = new Date(startDate);
+      currentDate.setDate(currentDate.getDate() - i);
+
+      console.log(`Processing date: ${currentDate.toISOString().split('T')[0]}`);
+
+      const posts = await fetchPostsForDay(token, currentDate, limit);
+      console.log(`Fetched ${posts.length} posts for ${currentDate.toISOString().split('T')[0]}`);
+
+      for (const post of posts) {
+        const finalUrl = await getFinalUrl(post);
+
+        if (!finalUrl) {
+          console.warn(`Skipping post "${post.name}" - no valid URL`);
+          continue;
+        }
+
+        // De-duplicate by URL (case-insensitive)
+        const normalizedUrl = finalUrl.toLowerCase();
+        if (seenUrls.has(normalizedUrl)) {
+          console.log(`Skipping duplicate URL: ${finalUrl}`);
+          continue;
+        }
+
+        seenUrls.add(normalizedUrl);
+
+        allPosts.push({
+          name: post.name.trim(),
+          description: post.tagline.trim(),
+          url: finalUrl,
+        });
+      }
+    }
+
+    console.log(`Total posts collected: ${allPosts.length}`);
+
+    return new Response(
+      JSON.stringify({ posts: allPosts }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Error:', error);
+    return new Response(
+      JSON.stringify({ error: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});
