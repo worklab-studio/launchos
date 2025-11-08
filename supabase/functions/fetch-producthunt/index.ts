@@ -155,9 +155,9 @@ function cleanUrl(url: string): string {
   }
 }
 
-async function resolveRedirectUrl(redirectUrl: string): Promise<string> {
+async function resolveRedirectUrl(redirectUrl: string): Promise<string | null> {
   try {
-    // First clean the URL
+    // Clean the URL first
     const cleaned = cleanUrl(redirectUrl);
     
     // If it's already not a producthunt.com link, return it
@@ -165,40 +165,49 @@ async function resolveRedirectUrl(redirectUrl: string): Promise<string> {
       return cleaned;
     }
 
-    // Try to follow the redirect with a timeout
+    // For Product Hunt URLs, try to follow the redirect with a longer timeout
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000); // 3 second timeout
+    const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
 
     try {
+      // Use GET instead of HEAD as some servers don't respond to HEAD
       const response = await fetch(redirectUrl, {
-        method: 'HEAD',
-        redirect: 'manual',
+        method: 'GET',
+        redirect: 'follow', // Follow redirects automatically
         signal: controller.signal,
       });
 
       clearTimeout(timeoutId);
 
-      const location = response.headers.get('location');
-      if (location) {
-        return cleanUrl(location);
+      // Get the final URL after all redirects
+      const finalUrl = response.url;
+      
+      // If we still ended up on Product Hunt, return null
+      if (finalUrl.includes('producthunt.com')) {
+        console.warn(`Redirect still pointed to PH: ${finalUrl}`);
+        return null;
       }
+
+      return cleanUrl(finalUrl);
     } catch (fetchError) {
       clearTimeout(timeoutId);
-      // If timeout or error, just return cleaned URL
-      console.warn(`Timeout/error resolving ${redirectUrl}, using cleaned URL`);
+      console.warn(`Failed to resolve redirect for ${redirectUrl}`);
+      return null;
     }
-
-    return cleaned;
   } catch (error) {
     console.error(`Error resolving redirect for ${redirectUrl}:`, error);
-    return redirectUrl;
+    return null;
   }
 }
 
 async function getFinalUrl(post: Post): Promise<string | null> {
   // Prefer website if it exists and is external
   if (post.website && !post.website.includes('producthunt.com')) {
-    return cleanUrl(post.website);
+    const cleaned = cleanUrl(post.website);
+    // Verify it's a valid URL
+    if (cleaned && cleaned.startsWith('http')) {
+      return cleaned;
+    }
   }
 
   // Try to resolve redirect_url
