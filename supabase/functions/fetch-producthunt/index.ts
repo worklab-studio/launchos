@@ -47,11 +47,12 @@ async function getAccessToken(apiKey: string, apiSecret: string): Promise<string
 }
 
 async function fetchPostsForDay(token: string, date: Date, limit: number): Promise<Post[]> {
+  // Use UTC methods to avoid timezone issues
   const startOfDay = new Date(date);
-  startOfDay.setHours(0, 0, 0, 0);
+  startOfDay.setUTCHours(0, 0, 0, 0);
   
   const endOfDay = new Date(date);
-  endOfDay.setHours(23, 59, 59, 999);
+  endOfDay.setUTCHours(23, 59, 59, 999);
 
   const query = `
     query PostsByDay($after: String, $postedAfter: DateTime!, $postedBefore: DateTime!) {
@@ -321,16 +322,21 @@ serve(async (req) => {
 
     console.log(`Fetching posts: date=${date}, days=${days}, limit=${limit}`);
 
-    const startDate = new Date(date);
+    // Parse date string correctly to avoid timezone issues
+    // Input format: "2025-11-08" (YYYY-MM-DD)
+    const [year, month, day] = date.split('-').map(Number);
+    const startDate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+    
     const allPosts: Array<{ name: string; description: string; url: string }> = [];
     const seenUrls = new Set<string>();
 
     // Fetch posts for each day
     for (let i = 0; i < days; i++) {
       const currentDate = new Date(startDate);
-      currentDate.setDate(currentDate.getDate() - i);
+      currentDate.setUTCDate(currentDate.getUTCDate() - i);
 
-      console.log(`Processing date: ${currentDate.toISOString().split('T')[0]}`);
+      const dateStr = currentDate.toISOString().split('T')[0];
+      console.log(`Processing date: ${dateStr}`);
 
       const posts = await fetchPostsForDay(accessToken, currentDate, limit);
       const postsWithLinks = posts.filter(p => 
