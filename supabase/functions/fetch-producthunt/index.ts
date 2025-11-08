@@ -15,7 +15,7 @@ interface Post {
   name: string;
   tagline: string;
   website: string | null;
-  redirect_url: string | null;
+  productLinks: Array<{ type: string; url: string }>;
 }
 
 const GRAPHQL_URL = "https://api.producthunt.com/v2/api/graphql";
@@ -65,7 +65,10 @@ async function fetchPostsForDay(token: string, date: Date, limit: number): Promi
             name
             tagline
             website
-            url
+            productLinks {
+              type
+              url
+            }
           }
         }
       }
@@ -114,13 +117,14 @@ async function fetchPostsForDay(token: string, date: Date, limit: number): Promi
       const node = edge.node;
       
       // Debug logging to understand the data
-      console.log(`Post: "${node.name}" | website: ${node.website || 'NULL'} | url: ${node.url || 'NULL'}`);
+      const linksCount = node.productLinks?.length || 0;
+      console.log(`Post: "${node.name}" | website: ${node.website || 'NULL'} | productLinks: ${linksCount}`);
       
       allPosts.push({
         name: node.name,
         tagline: node.tagline,
         website: node.website,
-        redirect_url: node.url,
+        productLinks: node.productLinks || [],
       });
     }
 
@@ -159,32 +163,141 @@ function cleanUrl(url: string): string {
   }
 }
 
-function getFinalUrl(post: Post): string | null {
-  // Only use the website field - that's the actual external URL
-  if (!post.website) {
-    return null;
-  }
+// Priority order for productLink types
+const LINK_TYPE_PRIORITY: Record<string, number> = {
+  'Website': 1,
+  'Demo': 2,
+  'App Store': 3,
+  'Play Store': 4,
+};
 
-  let website = post.website.trim();
+function collectCandidateUrls(post: Post): string[] {
+  const candidates: string[] = [];
+  const seen = new Set<string>();
   
-  // Skip Product Hunt URLs
-  if (website.includes('producthunt.com')) {
-    return null;
+  // Add website if it exists
+  if (post.website) {
+    const cleaned = cleanUrl(post.website.trim());
+    const normalized = cleaned.toLowerCase();
+    if (!normalized.includes('producthunt.com') && !seen.has(normalized)) {
+      candidates.push(cleaned);
+      seen.add(normalized);
+    }
   }
-
-  // Handle URLs without protocol
-  if (!website.startsWith('http://') && !website.startsWith('https://')) {
-    website = `https://${website}`;
+  
+  // Add productLinks sorted by priority
+  const sortedLinks = [...post.productLinks].sort((a, b) => {
+    const priorityA = LINK_TYPE_PRIORITY[a.type] || 999;
+    const priorityB = LINK_TYPE_PRIORITY[b.type] || 999;
+    return priorityA - priorityB;
+  });
+  
+  for (const link of sortedLinks) {
+    if (link.url) {
+      const cleaned = cleanUrl(link.url.trim());
+      const normalized = cleaned.toLowerCase();
+      if (!seen.has(normalized)) {
+        candidates.push(cleaned);
+        seen.add(normalized);
+      }
+    }
   }
+  
+  return candidates;
+}
 
-  // Validate it's a proper URL
+async function resolveProductHuntRedirect(url: string): Promise<string | null> {
   try {
-    new URL(website);
-    return cleanUrl(website);
+    // Set a 3 second timeout
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
+    
+    try {
+      // Use manual redirect to capture the Location header
+      const response = await fetch(url, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      
+      clearTimeout(timeoutId);
+      
+      const location = response.headers.get('location');
+      if (location) {
+        const cleaned = cleanUrl(location);
+        // Only return if it's not a PH URL
+        if (!cleaned.toLowerCase().includes('producthunt.com')) {
+          return cleaned;
+        }
+      }
+    } catch (headError) {
+      clearTimeout(timeoutId);
+      // Fallback to GET if HEAD fails
+      const getTimeoutId = setTimeout(() => controller.abort(), 3000);
+      try {
+        const response = await fetch(url, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        
+        clearTimeout(getTimeoutId);
+        
+        const location = response.headers.get('location');
+        if (location) {
+          const cleaned = cleanUrl(location);
+          if (!cleaned.toLowerCase().includes('producthunt.com')) {
+            return cleaned;
+          }
+        }
+      } catch {
+        clearTimeout(getTimeoutId);
+      }
+    }
+    
+    return null;
   } catch {
-    console.warn(`Invalid URL format for "${post.name}": ${website}`);
     return null;
   }
+}
+
+async function resolveCandidateUrl(url: string): Promise<string | null> {
+  try {
+    const urlObj = new URL(url);
+    
+    // If it's already external (not producthunt.com), use it
+    if (!urlObj.hostname.includes('producthunt.com')) {
+      return url;
+    }
+    
+    // If it's a PH redirect URL, try to resolve it
+    if (urlObj.pathname.startsWith('/r/') || urlObj.pathname.startsWith('/posts/')) {
+      return await resolveProductHuntRedirect(url);
+    }
+    
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function getFinalUrl(post: Post): Promise<string | null> {
+  const candidates = collectCandidateUrls(post);
+  
+  if (candidates.length === 0) {
+    return null;
+  }
+  
+  // Try each candidate in order
+  for (const candidate of candidates) {
+    const resolved = await resolveCandidateUrl(candidate);
+    if (resolved) {
+      console.log(`Resolved "${post.name}" to: ${resolved}`);
+      return resolved;
+    }
+  }
+  
+  return null;
 }
 
 serve(async (req) => {
@@ -220,19 +333,23 @@ serve(async (req) => {
       console.log(`Processing date: ${currentDate.toISOString().split('T')[0]}`);
 
       const posts = await fetchPostsForDay(accessToken, currentDate, limit);
-      const postsWithWebsite = posts.filter(p => p.website && !p.website.includes('producthunt.com')).length;
-      console.log(`Fetched ${posts.length} posts for ${currentDate.toISOString().split('T')[0]} (${postsWithWebsite} with external websites)`);
+      const postsWithLinks = posts.filter(p => 
+        (p.website && !p.website.includes('producthunt.com')) || 
+        (p.productLinks && p.productLinks.length > 0)
+      ).length;
+      console.log(`Fetched ${posts.length} posts for ${currentDate.toISOString().split('T')[0]} (${postsWithLinks} with potential external URLs)`);
 
       // Process posts in parallel batches to avoid timeout
       const batchSize = 10;
       for (let j = 0; j < posts.length; j += batchSize) {
         const batch = posts.slice(j, Math.min(j + batchSize, posts.length));
-        const resolvedBatch = batch.map((post) => {
+        const resolvedBatch = await Promise.all(
+          batch.map(async (post) => {
             try {
-              const finalUrl = getFinalUrl(post);
+              const finalUrl = await getFinalUrl(post);
 
               if (!finalUrl) {
-                console.warn(`Skipping post "${post.name}" - no external website`);
+                console.warn(`Skipping post "${post.name}" - unable to resolve external URL`);
                 return null;
               }
 
@@ -254,7 +371,8 @@ serve(async (req) => {
               console.error(`Error processing post "${post.name}":`, error);
               return null;
             }
-        });
+          })
+        );
 
         // Add non-null results
         resolvedBatch.forEach(result => {
