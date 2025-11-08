@@ -34,6 +34,9 @@ export function ProductHuntFetcher() {
 
       const fetchedPosts = data.posts || [];
       setPosts(fetchedPosts);
+      
+      // Debug logging
+      console.log('Fetched posts sample:', fetchedPosts.slice(0, 3));
 
       toast({
         title: "Success!",
@@ -76,6 +79,10 @@ export function ProductHuntFetcher() {
       escapeCSV(post.description),
       escapeCSV(post.url)
     ]);
+    
+    // Debug logging
+    console.log('CSV rows sample:', rows.slice(0, 3));
+    console.log('Posts sample for CSV:', posts.slice(0, 3));
 
     const csvContent = [
       headers.join(','),

@@ -390,6 +390,7 @@ serve(async (req) => {
     }
 
     console.log(`Total posts collected: ${allPosts.length}`);
+    console.log(`Sample URLs being returned:`, allPosts.slice(0, 3).map(p => ({ name: p.name, url: p.url })));
 
     return new Response(
       JSON.stringify({ posts: allPosts }),
