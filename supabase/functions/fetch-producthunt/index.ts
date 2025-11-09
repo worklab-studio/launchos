@@ -46,6 +46,10 @@ async function getAccessToken(apiKey: string, apiSecret: string): Promise<string
   return data.access_token;
 }
 
+async function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 async function fetchPostsForDay(token: string, date: Date, limit: number): Promise<Post[]> {
   // Use UTC methods to avoid timezone issues
   const startOfDay = new Date(date);
@@ -79,6 +83,8 @@ async function fetchPostsForDay(token: string, date: Date, limit: number): Promi
   let allPosts: Post[] = [];
   let hasNextPage = true;
   let cursor: string | null = null;
+  let retryCount = 0;
+  const maxRetries = 3;
 
   while (hasNextPage && allPosts.length < limit) {
     const variables: { after: string | null; postedAfter: string; postedBefore: string } = {
@@ -89,50 +95,80 @@ async function fetchPostsForDay(token: string, date: Date, limit: number): Promi
 
     console.log(`Fetching posts for ${date.toISOString().split('T')[0]}, cursor: ${cursor}`);
 
-    const response: Response = await fetch(GRAPHQL_URL, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ query, variables }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`GraphQL request failed: ${response.status} ${response.statusText}`);
-    }
-
-    const result: any = await response.json();
-
-    if (result.errors) {
-      console.error("GraphQL errors:", result.errors);
-      throw new Error(`GraphQL errors: ${JSON.stringify(result.errors)}`);
-    }
-
-    const posts: any = result.data.posts;
-    const edges: any[] = posts.edges || [];
-
-    for (const edge of edges) {
-      if (allPosts.length >= limit) break;
-      
-      const node = edge.node;
-      
-      // Debug logging to understand the data
-      const linksCount = node.productLinks?.length || 0;
-      console.log(`Post: "${node.name}" | website: ${node.website || 'NULL'} | productLinks: ${linksCount}`);
-      
-      allPosts.push({
-        name: node.name,
-        tagline: node.tagline,
-        website: node.website,
-        productLinks: node.productLinks || [],
+    try {
+      const response: Response = await fetch(GRAPHQL_URL, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ query, variables }),
       });
+
+      if (response.status === 429) {
+        // Rate limited - implement exponential backoff
+        if (retryCount < maxRetries) {
+          const waitTime = Math.pow(2, retryCount) * 2000; // 2s, 4s, 8s
+          console.log(`Rate limited. Waiting ${waitTime}ms before retry ${retryCount + 1}/${maxRetries}`);
+          await sleep(waitTime);
+          retryCount++;
+          continue;
+        } else {
+          throw new Error(`Rate limit exceeded after ${maxRetries} retries`);
+        }
+      }
+
+      if (!response.ok) {
+        throw new Error(`GraphQL request failed: ${response.status} ${response.statusText}`);
+      }
+
+      const result: any = await response.json();
+
+      if (result.errors) {
+        console.error("GraphQL errors:", result.errors);
+        throw new Error(`GraphQL errors: ${JSON.stringify(result.errors)}`);
+      }
+
+      const posts: any = result.data.posts;
+      const edges: any[] = posts.edges || [];
+
+      for (const edge of edges) {
+        if (allPosts.length >= limit) break;
+        
+        const node = edge.node;
+        
+        // Debug logging to understand the data
+        const linksCount = node.productLinks?.length || 0;
+        console.log(`Post: "${node.name}" | website: ${node.website || 'NULL'} | productLinks: ${linksCount}`);
+        
+        allPosts.push({
+          name: node.name,
+          tagline: node.tagline,
+          website: node.website,
+          productLinks: node.productLinks || [],
+        });
+      }
+
+      hasNextPage = posts.pageInfo.hasNextPage;
+      cursor = posts.pageInfo.endCursor;
+      retryCount = 0; // Reset retry count on success
+
+      if (!hasNextPage) break;
+      
+      // Add delay between pagination requests to avoid rate limiting
+      if (hasNextPage) {
+        await sleep(1000); // 1 second delay between pages
+      }
+    } catch (error) {
+      if (retryCount < maxRetries && error instanceof Error && error.message.includes('429')) {
+        const waitTime = Math.pow(2, retryCount) * 2000;
+        console.log(`Error with rate limit. Waiting ${waitTime}ms before retry ${retryCount + 1}/${maxRetries}`);
+        await sleep(waitTime);
+        retryCount++;
+        continue;
+      }
+      throw error;
     }
-
-    hasNextPage = posts.pageInfo.hasNextPage;
-    cursor = posts.pageInfo.endCursor;
-
-    if (!hasNextPage) break;
   }
 
   return allPosts;
@@ -337,6 +373,11 @@ serve(async (req) => {
 
       const dateStr = currentDate.toISOString().split('T')[0];
       console.log(`Processing date: ${dateStr}`);
+
+      // Add delay between days to avoid rate limiting
+      if (i > 0) {
+        await sleep(2000); // 2 second delay between different days
+      }
 
       const posts = await fetchPostsForDay(accessToken, currentDate, limit);
       const postsWithLinks = posts.filter(p => 
