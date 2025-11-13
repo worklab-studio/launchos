@@ -34,13 +34,28 @@ export function ProductHuntFetcher() {
 
       const fetchedPosts = data.posts || [];
       setPosts(fetchedPosts);
-      
-      // Debug logging
-      console.log('Fetched posts sample:', fetchedPosts.slice(0, 3));
+
+      // Save to database
+      if (fetchedPosts.length > 0) {
+        const productsToInsert = fetchedPosts.map((post: Post) => ({
+          name: post.name,
+          description: post.description,
+          url: post.url,
+          launch_date: date,
+        }));
+
+        const { error: insertError } = await supabase
+          .from('product_launches')
+          .upsert(productsToInsert, { onConflict: 'name,launch_date', ignoreDuplicates: true });
+
+        if (insertError) {
+          console.error('Error saving to database:', insertError);
+        }
+      }
 
       toast({
         title: "Success!",
-        description: `Fetched ${fetchedPosts.length} posts from Product Hunt`,
+        description: `Fetched ${fetchedPosts.length} posts and saved to database`,
       });
     } catch (error: any) {
       console.error('Error fetching posts:', error);
