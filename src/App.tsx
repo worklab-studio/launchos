@@ -8,6 +8,7 @@ import Dashboard from "./pages/Dashboard";
 import ProductLaunches from "./pages/ProductLaunches";
 import FetchData from "./pages/FetchData";
 import NotFound from "./pages/NotFound";
+import Configuration from "./pages/Configuration";
 
 const queryClient = new QueryClient();
 
@@ -22,6 +23,7 @@ const App = () => (
             <Route path="/" element={<Dashboard />} />
             <Route path="/launches" element={<ProductLaunches />} />
             <Route path="/fetch" element={<FetchData />} />
+            <Route path="/config" element={<Configuration />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </DashboardLayout>

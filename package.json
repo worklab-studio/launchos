@@ -8,7 +8,9 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "dev:functions": "sh -c \"if [ -z \\\"$PRODUCTHUNT_API_KEY\\\" ] || [ -z \\\"$PRODUCTHUNT_API_SECRET\\\" ]; then echo \\\"Set PRODUCTHUNT_API_KEY and PRODUCTHUNT_API_SECRET\\\"; exit 1; fi; supabase functions serve fetch-producthunt\"",
+    "dev:local": "sh -c \"if [ -z \\\"$PRODUCTHUNT_API_KEY\\\" ] || [ -z \\\"$PRODUCTHUNT_API_SECRET\\\" ]; then echo \\\"Set PRODUCTHUNT_API_KEY and PRODUCTHUNT_API_SECRET\\\"; exit 1; fi; supabase functions serve fetch-producthunt & vite\""
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

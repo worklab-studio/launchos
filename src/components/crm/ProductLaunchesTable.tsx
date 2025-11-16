@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ExternalLink, Trash2, Download } from "lucide-react";
+import { ExternalLink, Trash2, Download, ChevronLeft, ChevronRight, Mail } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,6 +17,7 @@ interface ProductLaunch {
   url: string;
   launch_date: string;
   fetched_at: string;
+  emails?: string[] | null;
 }
 
 export function ProductLaunchesTable() {
@@ -25,6 +26,8 @@ export function ProductLaunchesTable() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState("");
   const [dateRange, setDateRange] = useState<DateRange | undefined>();
+  const [distinctDates, setDistinctDates] = useState<string[]>([]);
+  const [currentDateIndex, setCurrentDateIndex] = useState(0);
 
   const fetchProducts = async () => {
     try {
@@ -49,7 +52,14 @@ export function ProductLaunchesTable() {
       const { data, error } = await query;
 
       if (error) throw error;
-      setProducts(data || []);
+      const rows = (data || []) as ProductLaunch[];
+      setProducts(rows);
+
+      const dates = Array.from(
+        new Set(rows.map((p) => format(new Date(p.launch_date), "yyyy-MM-dd")))
+      ).sort((a, b) => (a < b ? 1 : -1));
+      setDistinctDates(dates);
+      setCurrentDateIndex(0);
     } catch (error) {
       console.error("Error fetching products:", error);
       toast({
@@ -120,13 +130,14 @@ export function ProductLaunchesTable() {
   const handleExport = () => {
     const productsToExport = products.filter((p) => selectedIds.has(p.id) || selectedIds.size === 0);
     const csv = [
-      ["Name", "Description", "URL", "Launch Date", "Fetched At"],
+      ["Name", "Description", "URL", "Launch Date", "Fetched At", "Emails"],
       ...productsToExport.map((p) => [
         p.name,
         p.description || "",
         p.url,
         p.launch_date,
         p.fetched_at,
+        (p.emails || []).join(";"),
       ]),
     ]
       .map((row) => row.map((cell) => `"${cell.toString().replace(/"/g, '""')}"`).join(","))
@@ -162,6 +173,14 @@ export function ProductLaunchesTable() {
   const handleReset = () => {
     setSearchQuery("");
     setDateRange(undefined);
+  };
+
+  const goPrevDate = () => {
+    setCurrentDateIndex((idx) => Math.max(0, idx - 1));
+  };
+
+  const goNextDate = () => {
+    setCurrentDateIndex((idx) => Math.min(distinctDates.length - 1, idx + 1));
   };
 
   if (loading) {
@@ -207,8 +226,9 @@ export function ProductLaunchesTable() {
                 />
               </TableHead>
               <TableHead>Product</TableHead>
-              <TableHead>Description</TableHead>
               <TableHead>Launch Date</TableHead>
+              <TableHead>Emails</TableHead>
+              <TableHead>Website</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -220,43 +240,93 @@ export function ProductLaunchesTable() {
                 </TableCell>
               </TableRow>
             ) : (
-              products.map((product) => (
-                <TableRow key={product.id}>
-                  <TableCell>
-                    <Checkbox
-                      checked={selectedIds.has(product.id)}
-                      onCheckedChange={() => toggleSelect(product.id)}
-                    />
-                  </TableCell>
-                  <TableCell className="font-medium">{product.name}</TableCell>
-                  <TableCell className="max-w-md truncate">
-                    {product.description || "No description"}
-                  </TableCell>
-                  <TableCell>{format(new Date(product.launch_date), "MMM dd, yyyy")}</TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex gap-2 justify-end">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => window.open(product.url, "_blank")}
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDelete(product.id)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))
+              products
+                .filter((p) =>
+                  distinctDates.length === 0
+                    ? true
+                    : format(new Date(p.launch_date), "yyyy-MM-dd") === distinctDates[currentDateIndex]
+                )
+                .map((product) => (
+                  <TableRow key={product.id}>
+                    <TableCell>
+                      <Checkbox
+                        checked={selectedIds.has(product.id)}
+                        onCheckedChange={() => toggleSelect(product.id)}
+                      />
+                    </TableCell>
+                    <TableCell className="font-medium">{product.name}</TableCell>
+                    <TableCell>{format(new Date(product.launch_date), "MMM dd, yyyy")}</TableCell>
+                    <TableCell className="max-w-md truncate">
+                      {product.emails && product.emails.length > 0 ? (
+                        product.emails.slice(0, 3).map((e) => (
+                          <span key={e} className="inline-block mr-2 text-xs border rounded px-2 py-1">
+                            {e}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-muted-foreground text-xs">No emails</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-md truncate">
+                      <a href={product.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                        {product.url}
+                      </a>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex gap-2 justify-end">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => window.open(product.url, "_blank")}
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={async () => {
+                            try {
+                              const { data, error } = await supabase.functions.invoke("enrich-emails", { body: { product_id: product.id, url: product.url, company_name: product.name } });
+                              if (error) throw error;
+                              const count = (data as any)?.count || 0;
+                              toast({ title: count > 0 ? "Emails enriched" : "No senior emails found", description: count > 0 ? `Found ${count} email` : "Try another product or adjust company name" });
+                              fetchProducts();
+                            } catch (e: any) {
+                              toast({ title: "Error", description: e.message || "Failed to enrich emails", variant: "destructive" });
+                            }
+                          }}
+                        >
+                          <Mail className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDelete(product.id)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
             )}
           </TableBody>
         </Table>
       </div>
+
+      {distinctDates.length > 0 && (
+        <div className="flex items-center justify-between mt-4">
+          <Button variant="outline" onClick={goPrevDate} disabled={currentDateIndex === 0}>
+            <ChevronLeft className="h-4 w-4 mr-2" /> Previous Day
+          </Button>
+          <div className="text-sm text-muted-foreground">
+            {format(new Date(distinctDates[currentDateIndex]), "MMM dd, yyyy")} · Day {currentDateIndex + 1} of {distinctDates.length}
+          </div>
+          <Button variant="outline" onClick={goNextDate} disabled={currentDateIndex >= distinctDates.length - 1}>
+            Next Day <ChevronRight className="h-4 w-4 ml-2" />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { LayoutDashboard, Database, Download } from "lucide-react";
+import { LayoutDashboard, Database, Download, Settings } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import {
   Sidebar,
@@ -16,7 +16,8 @@ import {
 const items = [
   { title: "Dashboard", url: "/", icon: LayoutDashboard },
   { title: "Product Launches", url: "/launches", icon: Database },
-  { title: "Fetch Data", url: "/fetch", icon: Download },
+  { title: "Scraper", url: "/fetch", icon: Download },
+  { title: "Configuration", url: "/config", icon: Settings },
 ];
 
 export function AppSidebar() {

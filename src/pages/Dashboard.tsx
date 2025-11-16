@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { StatsCard } from "@/components/dashboard/StatsCard";
 import { LaunchesChart } from "@/components/dashboard/LaunchesChart";
-import { Database, Calendar, TrendingUp, Download } from "lucide-react";
+import { Database, Calendar, TrendingUp, Download, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { format, subDays, eachDayOfInterval } from "date-fns";
@@ -12,7 +12,8 @@ export default function Dashboard() {
   const [stats, setStats] = useState({
     totalProducts: 0,
     thisMonth: 0,
-    lastFetch: "Never",
+    dataSent: 0,
+    averageDay: 0,
     chartData: [] as Array<{ date: string; count: number }>,
   });
 
@@ -31,13 +32,10 @@ export default function Dashboard() {
           .select("*", { count: "exact", head: true })
           .gte("launch_date", startOfMonth);
 
-        // Last fetch
-        const { data: lastFetchData } = await supabase
-          .from("product_launches")
-          .select("fetched_at")
-          .order("fetched_at", { ascending: false })
-          .limit(1)
-          .single();
+        // Data sent (total emails)
+        const { count: dataSent } = await supabase
+          .from("email_logs")
+          .select("*", { count: "exact", head: true });
 
         // Chart data - last 14 days
         const days = eachDayOfInterval({
@@ -60,12 +58,15 @@ export default function Dashboard() {
           })
         );
 
+        const averageDay = Math.round(
+          (chartData.reduce((sum, d) => sum + d.count, 0) || 0) / (chartData.length || 1)
+        );
+
         setStats({
           totalProducts: totalProducts || 0,
           thisMonth: thisMonth || 0,
-          lastFetch: lastFetchData
-            ? format(new Date(lastFetchData.fetched_at), "MMM dd, yyyy HH:mm")
-            : "Never",
+          dataSent: dataSent || 0,
+          averageDay,
           chartData,
         });
       } catch (error) {
@@ -85,7 +86,7 @@ export default function Dashboard() {
         </div>
         <Button onClick={() => navigate("/fetch")}>
           <Download className="h-4 w-4 mr-2" />
-          Fetch Data
+          Scraper
         </Button>
       </div>
 
@@ -103,15 +104,15 @@ export default function Dashboard() {
           icon={Calendar}
         />
         <StatsCard
-          title="Last Fetch"
-          value={stats.lastFetch}
-          description="Most recent data fetch"
-          icon={TrendingUp}
+          title="Data Sent"
+          value={stats.dataSent}
+          description="Total emails sent"
+          icon={Mail}
         />
         <StatsCard
           title="Average/Day"
-          value={Math.round(stats.totalProducts / 30)}
-          description="Based on last 30 days"
+          value={stats.averageDay}
+          description="Based on recent period"
           icon={TrendingUp}
         />
       </div>

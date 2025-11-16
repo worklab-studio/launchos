@@ -1,4 +1,13 @@
-project_id = "tbswptiooyxqwloqfuyl"
+project_id = "nsutzshdtppdcbpnliof"
 
 [functions.fetch-producthunt]
+verify_jwt = false
+
+[functions.auto-fetch]
+verify_jwt = false
+
+[functions.daily-report]
+verify_jwt = false
+
+[functions.enrich-emails]
 verify_jwt = false

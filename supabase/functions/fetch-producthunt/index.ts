@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { getDomain } from "https://esm.sh/tldts@6";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -329,12 +330,29 @@ async function getFinalUrl(post: Post): Promise<string | null> {
   for (const candidate of candidates) {
     const resolved = await resolveCandidateUrl(candidate);
     if (resolved) {
-      console.log(`Resolved "${post.name}" to: ${resolved}`);
-      return resolved;
+      const apex = toApexUrl(resolved);
+      if (!apex) continue;
+      if (apex.toLowerCase().includes('producthunt.com')) continue;
+      console.log(`Resolved "${post.name}" to apex: ${apex}`);
+      return apex;
     }
   }
   
   return null;
+}
+
+function toApexUrl(input: string): string | null {
+  try {
+    const u = new URL(input);
+    const domain = getDomain(u.hostname) || getDomain(input);
+    if (!domain) return null;
+    const protocol = u.protocol || 'https:';
+    return `${protocol}//${domain}`;
+  } catch {
+    const domain = getDomain(input);
+    if (!domain) return null;
+    return `https://${domain}`;
+  }
 }
 
 serve(async (req) => {

@@ -124,29 +124,17 @@ export function ProductHuntFetcher() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-background via-background to-secondary/20 p-6">
-      <div className="mx-auto max-w-4xl space-y-8">
-        <header className="text-center space-y-2 pt-8">
-          <h1 className="text-4xl font-bold bg-[var(--gradient-primary)] bg-clip-text text-transparent">
-            Product Hunt Exporter
-          </h1>
-          <p className="text-muted-foreground text-lg">
-            Fetch and export Product Hunt posts to CSV
-          </p>
-        </header>
-
-        <Card className="border-border/40 shadow-lg">
+    <div className="p-2 md:p-4">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-primary" />
-              Configuration
+              <Calendar className="h-5 w-5" /> Scraper
             </CardTitle>
-            <CardDescription>
-              Set your date range and limits for fetching Product Hunt posts
-            </CardDescription>
+            <CardDescription>Set date range and limits</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-6">
-            <div className="grid gap-6 sm:grid-cols-3">
+          <CardContent className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-3">
               <div className="space-y-2">
                 <Label htmlFor="date">Date</Label>
                 <Input
@@ -187,7 +175,7 @@ export function ProductHuntFetcher() {
               <Button
                 onClick={handleFetch}
                 disabled={loading}
-                className="flex-1 bg-primary hover:bg-primary/90"
+                className="flex-1"
               >
                 {loading ? (
                   <>
@@ -213,19 +201,17 @@ export function ProductHuntFetcher() {
         </Card>
 
         {posts.length > 0 && (
-          <Card className="border-border/40 shadow-lg">
+          <Card>
             <CardHeader>
               <CardTitle>Results</CardTitle>
-              <CardDescription>
-                {posts.length} posts ready for export
-              </CardDescription>
+              <CardDescription>{posts.length} posts ready for export</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="max-h-96 overflow-auto space-y-2">
                 {posts.slice(0, 10).map((post, idx) => (
                   <div
                     key={idx}
-                    className="p-3 rounded-lg bg-secondary/50 border border-border/40 space-y-1"
+                    className="p-3 rounded-lg border space-y-1"
                   >
                     <div className="font-medium text-foreground">{post.name}</div>
                     <div className="text-sm text-muted-foreground">{post.description}</div>
